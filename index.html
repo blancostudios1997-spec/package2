@@ -646,7 +646,7 @@
         <button type="button" class="nav-pill admin-only" data-tab="settingsView" style="display:none;">⚙️ السحابة والإعدادات</button>
       </div>
       <div style="display:flex; gap:8px; align-items:center;">
-        <span id="syncIndicator" style="font-size:11.5px; color:#4ade80; font-weight:800;">● محلي</span>
+        <span id="syncIndicator" style="font-size:11.5px; color:#f59e0b; font-weight:800;">● مزامنة تلقائية...</span>
         <button type="button" class="admin-btn-top" id="btnOpenAdminLogin">🔐 دخول الإدارة</button>
         <button type="button" class="admin-btn-top" id="btnLogoutAdmin" style="display:none; border-color:#ef4444; color:#fca5a5;">🚪 خروج الأدمن</button>
       </div>
@@ -758,11 +758,11 @@
         <div class="poster-pkg-box">
           <div class="pkg-gold-header">☁️ الربط السحابي (Firebase)</div>
           <p style="font-size:13px; color:var(--muted); line-height:1.7;">
-            الصق رابط <b>Firebase Realtime Database</b> لربط الحجوزات والأسعار بين الماك والآيفون والعملاء تلقائياً.
+            المزامنة تعمل تلقائياً مع قاعدة البيانات المربوطة فور الفتح وعند كل تعديل.
           </p>
           <div class="field">
             <label>رابط قاعدة البيانات (Firebase URL)</label>
-            <input type="url" id="inpFirebaseUrl" placeholder="https://your-project-default-rtdb.firebaseio.com" dir="ltr" />
+            <input type="url" id="inpFirebaseUrl" placeholder="https://package-c1e35-default-rtdb.firebaseio.com/" dir="ltr" />
           </div>
           <button type="button" class="btn-gold" id="btnSaveCloud">🔗 حفظ وتفعيل المزامنة</button>
         </div>
@@ -958,8 +958,7 @@
     (function () {
       const DB_KEY = 'mz_photo_2027_store';
       const CLOUD_KEY = 'mz_photo_2027_cloud';
-      // ضع رابط قاعدة البيانات بتاعك هنا لربط جميع الزباين والماك والآيفون تلقائياً:
-      const DEFAULT_CLOUD_URL = '';
+      const DEFAULT_CLOUD_URL = 'https://package-c1e35-default-rtdb.firebaseio.com/';
       const STUDIO_WA_BUSINESS = '201026340606';
 
       const INITIAL_PACKAGES = [
@@ -1008,8 +1007,17 @@
       let viewYear = new Date().getFullYear();
       let viewMonth = new Date().getMonth();
       let cloudUrl = localStorage.getItem(CLOUD_KEY) || DEFAULT_CLOUD_URL;
+      let isSyncing = false;
 
       const MONTHS_AR = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+
+      function setSyncStatus(text, color) {
+        const el = document.getElementById('syncIndicator');
+        if (el) {
+          el.textContent = text;
+          el.style.color = color;
+        }
+      }
 
       function loadDB() {
         try {
@@ -1020,15 +1028,10 @@
             if (Array.isArray(parsed.packages) && parsed.packages.length) db.packages = parsed.packages;
             if (Array.isArray(parsed.addons) && parsed.addons.length) db.addons = parsed.addons;
             if (Array.isArray(parsed.bookings)) db.bookings = parsed.bookings;
-            if (!cloudUrl && parsed.cloudUrl) cloudUrl = parsed.cloudUrl;
           }
         } catch (e) {}
 
-        if (cloudUrl) {
-          db.cloudUrl = cloudUrl;
-          document.getElementById('inpFirebaseUrl').value = cloudUrl;
-          syncPull();
-        }
+        document.getElementById('inpFirebaseUrl').value = cloudUrl;
       }
 
       function saveDB() {
@@ -1039,21 +1042,33 @@
       }
 
       async function syncPush() {
-        if (!cloudUrl) return;
+        if (!cloudUrl || isSyncing) return;
+        isSyncing = true;
+        setSyncStatus('● مزامنة تلقائية...', '#f59e0b');
         try {
-          const endpoint = cloudUrl.replace(/\/$/, '') + '/mz_photography_2027.json';
-          await fetch(endpoint, { method: 'PUT', body: JSON.stringify(db) });
-          document.getElementById('syncIndicator').textContent = '● متصل بالسحابة لايف';
+          const endpoint = cloudUrl.replace(/\/+$/, '') + '/mz_photography_2027.json';
+          const res = await fetch(endpoint, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(db)
+          });
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          setSyncStatus('● مزامنة سحابية نشطة', '#4ade80');
         } catch (e) {
-          document.getElementById('syncIndicator').textContent = '● تعذر الاتصال بالسحابة';
+          setSyncStatus('● راجع صلاحيات Firebase Rules', '#f87171');
+        } finally {
+          isSyncing = false;
         }
       }
 
-      async function syncPull() {
-        if (!cloudUrl) return;
+      async function syncPull(seedIfEmpty) {
+        if (!cloudUrl || isSyncing) return;
+        isSyncing = true;
+        setSyncStatus('● مزامنة تلقائية...', '#f59e0b');
         try {
-          const endpoint = cloudUrl.replace(/\/$/, '') + '/mz_photography_2027.json';
+          const endpoint = cloudUrl.replace(/\/+$/, '') + '/mz_photography_2027.json';
           const res = await fetch(endpoint);
+          if (!res.ok) throw new Error('HTTP ' + res.status);
           const data = await res.json();
           if (data) {
             if (data.pin) db.pin = data.pin;
@@ -1062,9 +1077,19 @@
             if (Array.isArray(data.bookings)) db.bookings = data.bookings;
             localStorage.setItem(DB_KEY, JSON.stringify(db));
             renderAll();
+            setSyncStatus('● مزامنة سحابية نشطة', '#4ade80');
+          } else if (seedIfEmpty) {
+            isSyncing = false;
+            await syncPush();
+            return;
+          } else {
+            setSyncStatus('● مزامنة سحابية نشطة', '#4ade80');
           }
-          document.getElementById('syncIndicator').textContent = '● متصل بالسحابة لايف';
-        } catch (e) {}
+        } catch (e) {
+          setSyncStatus('● راجع صلاحيات Firebase Rules', '#f87171');
+        } finally {
+          isSyncing = false;
+        }
       }
 
       function openModal(id) {
@@ -1520,7 +1545,7 @@
           cloudUrl = u;
           localStorage.setItem(CLOUD_KEY, u);
           syncPush();
-          alert('تم الربط بالسحابة بنجاح!');
+          alert('تم حفظ رابط السحابة بنجاح!');
         } else if (target.id === 'btnSaveNewPin') {
           const np = document.getElementById('inpNewPin').value.trim();
           if (np.length < 4) return alert('الرمز يجب أن يكون 4 أرقام على الأقل');
@@ -1551,8 +1576,20 @@
         }
       });
 
+      document.addEventListener('visibilitychange', function () {
+        if (!document.hidden && cloudUrl) {
+          syncPull(false);
+        }
+      });
+
       loadDB();
       renderAll();
+      if (cloudUrl) {
+        syncPull(true);
+        setInterval(() => {
+          if (!document.hidden && cloudUrl) syncPull(false);
+        }, 5000);
+      }
     })();
   </script>
 </body>
